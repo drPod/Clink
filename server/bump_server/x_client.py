@@ -27,10 +27,11 @@ def pkce_pair() -> tuple[str, str]:
 
 
 class XClient:
-    def __init__(self, client_id: str, client_secret: str, graph_key: str) -> None:
+    def __init__(self, client_id: str, client_secret: str, graph_key: str, *, sorsa_key: str = "") -> None:
         self.client_id = client_id
         self.client_secret = client_secret
         self.graph_key = graph_key
+        self.sorsa_key = sorsa_key
         self.http = urllib3.PoolManager(timeout=urllib3.Timeout(connect=10, read=30), retries=False)
 
     def authorize_url(self, *, callback: str, state: str, challenge: str) -> str:
@@ -62,13 +63,36 @@ class XClient:
             raise XError("X did not return the signed-in user")
         return me["id"], me["username"]
 
+    def _sorsa_following_page(self, username: str, cursor: str) -> dict:
+        query = {"username": username.lstrip("@")}
+        if cursor:
+            query["next_cursor"] = cursor
+        page = self._json("GET", f"https://api.sorsa.io/v3/follows?{urlencode(query)}",
+                          headers={"ApiKey": self.sorsa_key})
+        if not isinstance(page, dict) or not isinstance(page.get("users"), list):
+            raise XError("Sorsa returned an invalid following list")
+        token = page.get("next_cursor")
+        if token is not None and (isinstance(token, bool) or not isinstance(token, (str, int))):
+            raise XError("Sorsa returned an invalid following cursor")
+        next_cursor = "" if token in (None, 0, "0") else str(token)
+        entries = []
+        for user in page["users"]:
+            if not isinstance(user, dict) or not user.get("id"):
+                raise XError("Sorsa following entry has no X ID")
+            entries.append({"id": user["id"], "userName": user.get("username"),
+                            "name": user.get("display_name")})
+        return {"followings": entries, "next_cursor": next_cursor, "has_next_page": bool(next_cursor)}
+
     def following(self, username: str) -> list[dict[str, str | None]]:
         users: dict[str, dict[str, str | None]] = {}
         cursor = ""
         seen_cursors: set[str] = set()
         for _ in range(MAX_PAGES):
-            query = {"userName": username, "pageSize": 200} | ({"cursor": cursor} if cursor else {})
-            page = self._json("GET", f"{FOLLOWINGS_URL}?{urlencode(query)}", headers={"X-API-Key": self.graph_key})
+            if self.sorsa_key:
+                page = self._sorsa_following_page(username, cursor)
+            else:
+                query = {"userName": username, "pageSize": 200} | ({"cursor": cursor} if cursor else {})
+                page = self._json("GET", f"{FOLLOWINGS_URL}?{urlencode(query)}", headers={"X-API-Key": self.graph_key})
             if page.get("status") == "error":
                 raise XError("X following list request failed")
             entries = page.get("followings")
