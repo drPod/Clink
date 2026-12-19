@@ -24,8 +24,12 @@ api_key = os.environ.get("UNIPILE_V2_API_KEY", "")
 unipile_base = os.environ.get("BUMP_UNIPILE_BASE_URL", "https://api.unipile.com")
 unipile = UnipileClient(api_key, base_url=unipile_base) if api_key else None
 x_client_id = os.environ.get("X_CLIENT_ID", "")
+# Opt into metered public following lists with a separate Sorsa key.
+sorsa_key = os.environ.get("SORSA_API_KEY", "").strip()
 x_graph_key = os.environ.get("TWITTERAPI_IO_KEY", "")
-x = XClient(x_client_id, os.environ.get("X_CLIENT_SECRET", ""), x_graph_key) if x_client_id and x_graph_key else None
+x = None
+if x_client_id and (sorsa_key or x_graph_key):
+    x = XClient(x_client_id, os.environ.get("X_CLIENT_SECRET", ""), x_graph_key, sorsa_key=sorsa_key)
 NETWORKS = (*UNIPILE_NETWORKS, "x")
 LABELS = {"instagram": "Instagram", "linkedin": "LinkedIn", "x": "X"}
 result_lock = Lock()
